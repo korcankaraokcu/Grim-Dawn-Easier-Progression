@@ -46,7 +46,9 @@ builder scales the affix's stat fields by `s = 1 + J·(a+b−1)` and sets the ji
 Example: Min 50 %, Max 100 % turns `+16–24% Physical Damage` into `+20–24%`.
 
 Applies to magic/rare prefixes and suffixes, MI affixes, blacksmith crafting bonuses and Ascended
-affixes. Epic/Legendary base stats have no jitter field in the data, so they stay as they are.
+affixes. Items' own base stats are not affected and still roll as in vanilla (e.g. a Monster Infrequent's
+physical damage %): the item templates have no jitter field, so raising their values would also push
+the best rolls above the vanilla maximum.
 Proc chances, durations, conversions and skill bonuses are not scaled.
 
 ## Notes
@@ -55,6 +57,8 @@ Proc chances, durations, conversions and skill bonuses are not scaled.
   unused Potion category with a count of 5, so they're always there and he loses no regular stock.
   Vanilla uses the same trick to sell a quest item (Benevald's Chest category). The faction vendor
   (fixed, always-in-stock list) is a second source.
+- Quest items may drop more than once with a higher Drop rate. This is left as-is on purpose: it helps
+  when farming for items and doesn't cause issues with quests.
 - The bags are not handed out through a quest. That is possible (GDModdingTool's optional mod makes
   the first quest give all five), but quests are compiled binary files in `resources/Quests.arc`
   with an undocumented format, edited only with Crate's QuestEditor/Asset Manager. The mod would

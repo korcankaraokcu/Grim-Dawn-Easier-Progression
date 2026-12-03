@@ -139,8 +139,8 @@ namespace EasierProgression
                 "the new range starts and ends, as a percentage of the vanilla range:\n" +
                 "   0% = vanilla minimum, 100% = vanilla maximum.\n" +
                 "Min 50% / Max 100% means every roll lands in the upper half of the vanilla range. " +
-                "Min = Max gives fixed values. Epic/Legendary base stats have no random roll in the game " +
-                "data, so they are unchanged. Existing items in this mod's saves are re-evaluated too.",
+                "Min = Max gives fixed values. Only affixes are affected: items' own base stats still " +
+                "roll as in vanilla. Existing items in this mod's saves are re-evaluated too.",
                 SystemColors.ControlText, 0));
             Slider(p, "roll_min_percent", "New minimum", 0, 100, 1, "", "{0:0}%");
             Slider(p, "roll_max_percent", "New maximum", 0, 100, 1, "", "{0:0}%");

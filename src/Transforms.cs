@@ -510,14 +510,37 @@ namespace EasierProgression
                 }
             }
 
+            // A single entry can give Epics at low levels and Legendaries later. Penalizing
+            // every extra Epic as a wrong-way move can cancel even a 50x Legendary boost.
+            // Keep scoring the Epic target, but allow the linked entry's Legendary factor
+            // before applying the extra penalty, both to that entry and to its band's total.
+            const int Epic = 2, Legendary = 3;
+            var legendaryBoost = new double[G];
+            for (int k = 0; k < nb; k++)
+            {
+                double vanilla = bands[k].Vanilla[Legendary], target = bands[k].Target[Legendary];
+                if (vanilla <= 0 || target <= vanilla) continue;
+                for (int g = 0; g < G; g++)
+                    if (gm[k][g]?[Legendary] > 0)
+                        legendaryBoost[g] = Math.Max(legendaryBoost[g], target / vanilla);
+            }
+            var linkedBoost = new double[nb];
+            for (int k = 0; k < nb; k++)
+                for (int g = 0; g < G; g++)
+                    if (gm[k][g]?[Epic] > 0)
+                        linkedBoost[k] = Math.Max(linkedBoost[k], legendaryBoost[g]);
+
             var bw = new double[nb]; // residual weight of a band: sqrt(share of levels)
             for (int k = 0; k < nb; k++) bw[k] = Math.Sqrt(bands[k].Levels.Count / levelsTotal);
 
-            // Vanilla share of each group in each band.
+            // Measure each group's change against the full vanilla choice. At high multipliers
+            // some entries get zero weight, but their original share still counts in the baseline.
             var p0 = new double[nb][];
             for (int k = 0; k < nb; k++)
             {
                 double s0 = gw[k].Sum();
+                for (int i = 0; i < n; i++)
+                    if (!wanted[i] && bands[k].Mix[i] != null) s0 += w[i];
                 p0[k] = gw[k].Select(x => s0 > 0 ? x / s0 : 0).ToArray();
             }
 
@@ -566,6 +589,7 @@ namespace EasierProgression
                         // Outside [vanilla, target]: moved the wrong way, or past the target.
                         double lo = Math.Min(vt, tt);
                         double hi = t == NonGear ? double.PositiveInfinity : Math.Max(vt, tt);
+                        if (t == Epic) hi = Math.Max(hi, vt * linkedBoost[k]);
                         double r2 = 0, d2 = 0;
                         if (lo > 0 && qt < lo) { r2 = Math.Log(lo / qt); d2 = -1 / qt; }
                         else if (hi > 0 && qt > hi) { r2 = Math.Log(qt / hi); d2 = 1 / qt; }
@@ -600,6 +624,7 @@ namespace EasierProgression
                             double wgt = Math.Sqrt(p0[k][g] * m / vt);
                             res[ri] = bw[k] * wgt * (lx - lr);
                             double lo = Math.Min(0, lr), hi = t == NonGear ? double.PositiveInfinity : Math.Max(0, lr);
+                            if (t == Epic && legendaryBoost[g] > 1) hi = Math.Max(hi, Math.Log(legendaryBoost[g]));
                             double r2 = 0, sg = 0;
                             if (lx < lo) { r2 = lo - lx; sg = -1; }
                             else if (lx > hi) { r2 = lx - hi; sg = 1; }
@@ -757,7 +782,7 @@ namespace EasierProgression
             }
             c.Stat("loot tables reweighted", tables);
             c.Stat("monsters with reweighted loot slots", droppers);
-            c.Stat("chest loot tables reweighted", chests);
+            c.Stat("chest/breakable/totem/shrine loot tables reweighted", chests);
         }
 
         static readonly string[] AffixWeightsRare = { "rarePrefixOnly", "rareSuffixOnly", "normalPrefixRareSuffix",
@@ -868,6 +893,29 @@ namespace EasierProgression
 
         // ---------------------------------------------------------------- Drop amount
         static readonly string[] ChestCountEqs = { "numSpawnMinEquation", "numSpawnMaxEquation" };
+        static readonly Regex ChestChance = Re(@"^loot\d+Chance$");
+
+        // Index i across the lootNChance arrays chooses a loot set for item i. A solo chest
+        // may use just the first few positions, with later ones reserved for more players.
+        // Repeat each position, not the whole array, to preserve the mix for every party size.
+        static void ScaleChestRolls(Record original, Record copy, int multiplier)
+        {
+            var keys = original.Keys.Where(k => ChestChance.IsMatch(k)).ToList();
+            if (keys.Count == 0) return;
+            int positions = keys.Max(k => original[k].Count);
+            if (positions > ushort.MaxValue / multiplier)
+                throw new InvalidOperationException($"Too many loot positions for an ARZ field in {original.Name}");
+            foreach (var key in keys)
+            {
+                var field = original[key];
+                // Unused loot sets often have just one zero. Align them with the longer rows.
+                var weights = new double[positions * multiplier];
+                for (int i = 0; i < field.Nums.Count; i++)
+                    for (int j = 0; j < multiplier; j++)
+                        weights[i * multiplier + j] = field.Nums[i];
+                copy.SetNums(key, weights, field.Type);
+            }
+        }
 
         /// <summary>Check(name) is true if the record can produce an item a player can pick up
         /// (false for cosmetic monster gear such as zombie rags, which has cannotPickUp=1).</summary>
@@ -900,15 +948,14 @@ namespace EasierProgression
             }
         }
 
-        /// <summary>More drops, like GDModdingTool's AdjustLootAmount: monster slot chances x (capped at
-        /// 100%) and chest/breakable item counts x. What a slot drops is unchanged, so every item - Epics
-        /// and Legendaries included - drops proportionally more often. Guaranteed (100%) slots can't rise.</summary>
+        /// <summary>Scale monster slot chances up to 100% and multiply the item counts and
+        /// per-roll loot sets of chests, breakables, totems and shrines.</summary>
         static void ApplyLootAmount(Ctx c)
         {
             double m = c.S.DropAmountMultiplier;
             if (Near1(m)) return;
             var droppable = new Droppable(c.Db);
-            int slots = 0, capped = 0, monsters = 0, chests = 0;
+            int slots = 0, capped = 0, monsters = 0, chests = 0, totems = 0, shrines = 0;
             foreach (var kv in c.Db)
             {
                 var rec = kv.Value;
@@ -943,13 +990,18 @@ namespace EasierProgression
                     if (eqs.Count == 0) continue;
                     var copy = c.Changed(kv.Key);
                     foreach (var k in eqs) copy.SetStr(k, Times(rec.Str(k), m));
-                    chests++;
+                    ScaleChestRolls(rec, copy, (int)m);
+                    if (kv.Key.StartsWith(GameData.TotemLootDir, StringComparison.Ordinal)) totems++;
+                    else if (kv.Key.StartsWith(GameData.DevotionLootDir, StringComparison.Ordinal)) shrines++;
+                    else chests++;
                 }
             }
             c.Stat("monsters with more drops", monsters);
             c.Stat("monster loot slots raised", slots);
             c.Stat("guaranteed slots left at 100%", capped);
             c.Stat("chests/breakables with more items", chests);
+            c.Stat("monster totem reward tables with more items", totems);
+            c.Stat("devotion shrine reward tables with more items", shrines);
         }
 
         static readonly string[] GoldEqs = { "goldAmountEquation", "goldAmountEquation2" };

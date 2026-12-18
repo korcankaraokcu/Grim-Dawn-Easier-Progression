@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Compile the database code directly so tests can construct internal records without a game install. -->
+    <Compile Include="../src/Arz.cs;../src/GameData.cs;../src/Lz4.cs;../src/Json.cs;../src/Settings.cs;../src/Transforms.cs" />
+  </ItemGroup>
+</Project>

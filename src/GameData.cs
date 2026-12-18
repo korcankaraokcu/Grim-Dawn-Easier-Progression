@@ -11,6 +11,8 @@ namespace EasierProgression
     public static class GameData
     {
         public const string GameExe = "Grim Dawn.exe";
+        internal const string TotemLootDir = "records/interactive/totemloot/";
+        internal const string DevotionLootDir = "records/interactive/devotionloot/";
 
         public static readonly string[] Databases =
         {
@@ -28,6 +30,8 @@ namespace EasierProgression
             "records/creatures/",
             "records/controllers/factions/",
             "records/endlessdungeon/",
+            TotemLootDir,
+            DevotionLootDir,
         };
 
         public static bool IsGameDir(string path) =>

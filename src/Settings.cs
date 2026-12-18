@@ -13,6 +13,7 @@ namespace EasierProgression
     public sealed class Settings
     {
         public const string DefaultModName = "EasierProgression";
+        public const int MaxDropAmountMultiplier = 50;
 
         // --- Experience
         public double XpMultiplier { get; set; } = 2.0;            // monster-kill XP x
@@ -29,7 +30,7 @@ namespace EasierProgression
         public double LegendaryMultiplier { get; set; } = 2.0;     // Legendary + Mythical (purple) x
 
         // --- Drop amount
-        public double DropAmountMultiplier { get; set; } = 2.0;    // whole number: monster slot chances (cap 100%) and chest item counts x
+        public double DropAmountMultiplier { get; set; } = 2.0;    // whole number: monster slot chances (cap 100%) and item roll counts x
         public double GoldMultiplier { get; set; } = 2.0;          // gold per pile x
 
         // --- Drop quality: affixes on random-affix items
@@ -100,8 +101,9 @@ namespace EasierProgression
                 double v = (double)this[k];
                 if (!(v > 0) || double.IsInfinity(v)) errs.Add($"{k} must be > 0");
             }
-            if (!new[] { 1.0, 2, 3, 4, 5 }.Contains(DropAmountMultiplier))
-                errs.Add("drop_amount_multiplier must be a whole number from 1 to 5");
+            if (DropAmountMultiplier < 1 || DropAmountMultiplier > MaxDropAmountMultiplier ||
+                DropAmountMultiplier != Math.Truncate(DropAmountMultiplier))
+                errs.Add($"drop_amount_multiplier must be a whole number from 1 to {MaxDropAmountMultiplier}");
             if (!(PlainItemMultiplier >= 0))
                 errs.Add("plain_item_multiplier must be >= 0");
             if (!(RollMinPercent >= 0 && RollMinPercent <= 100 && RollMaxPercent >= 0 && RollMaxPercent <= 100))

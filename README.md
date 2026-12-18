@@ -8,8 +8,8 @@ A settings UI that builds a personal Grim Dawn mod (`mods/EasierProgression`) wi
 | **Friendly rep per kill** | Scales `killBonus*` on faction controllers (e.g. killing beasts → Devil's Crossing / Coven). |
 | **Hostile rep per kill** | Scales `killPenalty*` (how fast enemies hate you → Nemesis spawns). |
 | **Remove diminishing rep** | Sets `common/championMonsterGainReduction` to 1.0. |
-| **Legendary / Epic / MI chance** | Reweights loot tables, monster loot slots and chests so each tier's chance becomes roughly `vanilla × multiplier`. The number of drops is unchanged: common gear gives up the share. Crafting materials, blueprints and other non-gear drops keep about their vanilla chance (they can rise where they share a table with boosted items). Tables keep one set of weights for every level, so where the items underneath change with character level the boost is a compromise across levels: e.g. a boss slot whose Epic table gives common items below level 6 gets its full Epic boost later at the cost of a few percent fewer MIs at levels 1–5. Epic/Legendary are filled first, then MI, so raising MI never reduces the Epic/Legendary boost. In guaranteed boss slots with no common items (MI *or* Epic), more Epics means slightly fewer MIs. |
-| **Drop rate (chance / chest items)** | **Monsters:** multiplies each loot slot's drop *chance* (`chanceToEquip*`, capped at 100%), not the number of items. A slot still drops at most one item per kill, so 30% becomes 60% (×2 on average) but 70% can only become 100% (×1.43). **Chests and breakables:** multiplies how many items they roll. Technically it multiplies monster slot chances and wraps chest/breakable item counts (`numSpawnMin/MaxEquation`) with `(...)*x`, like GDModdingTool's `AdjustLootAmount`. What a slot drops is unchanged, so Epics/Legendaries scale with it. Guaranteed (100%) boss/hero slots and cosmetic-only slots (e.g. zombie rags) stay as they are. |
+| **Legendary / Epic / MI chance** | Reweights loot tables, monster loot slots, chests, Monster Totems and Devotion Shrines without changing the number of drops. Epic and Legendary items get priority, then Monster Infrequents (MIs), then common gear. If Epic and Legendary targets exceed the available gear drops, the builder scales both targets down proportionally. This can leave little or no room for MIs in that slot. Crafting materials, blueprints and other non-gear drops keep about their vanilla chance. Each table uses one set of weights across levels, so actual gains can vary when the available items change with level. |
+| **Drop rate** | Multiplies each monster loot slot's drop chance (`chanceToEquip*`, capped at 100%). A slot still drops at most one item per kill. Guaranteed and cosmetic-only slots stay unchanged. For chests (including Shattered Realm rewards), breakables, Monster Totems and Devotion Shrines, the builder multiplies the roll count and repeats each roll's loot weights (`loot1Chance`, `loot2Chance`, etc.). Rolls can yield gear, materials or other rewards. Devotion points stay unchanged. |
 | **Gold amount** | Wraps the gold formulas in the 18 shared gold-generator records with `(...)*x` and scales their min/max clamps to match. |
 | **Free inventory bags** | Kerrick, the Devil's Crossing merchant, has 5 Inventory Bags for 0 gold from the start, restocked whenever his stock rerolls: his unused Potion stock category (`merchanttbl_a01`) is pointed at the bag with a count of 5. The Devil's Crossing faction vendor also always stocks them once you're Friendly (`marketStaticItems` on `devilscrossing_friendly_01`). |
 | **Rare affixes / prefix+suffix / plain items** | Scales the affix-combination weights in `LootItemTable_DynWeight` tables. |
@@ -35,6 +35,9 @@ dotnet build src -c Release
 ```
 
 The exe is written to `src/bin/Release/net48/`.
+
+Run `dotnet run --project tests -c Release` to check multiplier validation and loot weights
+with synthetic records. These tests need the .NET 8 SDK and run without a Grim Dawn installation.
 
 ## How the stat-roll setting works
 

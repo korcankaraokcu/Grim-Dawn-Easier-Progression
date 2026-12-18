@@ -93,7 +93,7 @@ namespace EasierProgression
 
             // --- XP & factions
             var p = Page("XP & Factions");
-            Slider(p, "xp_multiplier", "Monster XP", 1, 10, 0.25,
+            Slider(p, "xp_multiplier", "Monster XP", 1, 20, 0.25,
                 "Multiplies experience from every monster kill (all difficulties). Quest XP and level " +
                 "requirements are unchanged, so skill/attribute/devotion points stay vanilla.");
             Slider(p, "faction_gain_multiplier", "Friendly rep per kill", 1, 20, 0.25,
@@ -110,24 +110,23 @@ namespace EasierProgression
 
             // --- loot (quality, amount, gold)
             p = Page("Loot");
-            Slider(p, "legendary_multiplier", "Legendary / Mythical", 0.5, 10, 0.25,
-                "Relative chance that a drop is a Legendary (incl. Mythical) item. Number of drops is unchanged; " +
-                "the extra Legendaries replace lower items. Approximate: loot tables switch by monster level, " +
-                "so the real gain is usually ~90-100% of the value shown.");
-            Slider(p, "epic_multiplier", "Epic", 0.5, 10, 0.25, "Relative chance that a drop is an Epic item.");
-            Slider(p, "mi_multiplier", "Monster Infrequents", 0.5, 10, 0.25,
+            Slider(p, "legendary_multiplier", "Legendary / Mythical", 0.5, 50, 0.25,
+                "Relative chance that a drop is Legendary (including Mythical). Epic and Legendary items share " +
+                "the available gear drops first, then Monster Infrequents. Actual gains depend on level and " +
+                "can be much smaller at high settings.");
+            Slider(p, "epic_multiplier", "Epic", 0.5, 50, 0.25, "Relative chance that a drop is an Epic item.");
+            Slider(p, "mi_multiplier", "Monster Infrequents", 0.5, 50, 0.25,
                 "Relative chance of green named 'monster infrequent' base items.");
-            Slider(p, "drop_amount_multiplier", "Drop rate (chance / chest items)", 1, 5, 1,
-                "Monsters: multiplies the chance each loot slot drops something (e.g. 30% -> 60%). Each slot " +
-                "still drops at most one item, so slots above 50% gain less and guaranteed boss/hero drops " +
-                "stay the same. Chests and breakables: multiplies how many items they roll. " +
-                "Whole numbers only: chests roll whole items.", "{0:0}x");
-            Slider(p, "gold_multiplier", "Gold amount", 0.5, 10, 0.25,
+            Slider(p, "drop_amount_multiplier", "Drop rate", 1, Settings.MaxDropAmountMultiplier, 1,
+                "Multiplies each monster loot slot's chance up to 100%, with at most one item per slot. " +
+                "Chests, breakables, Monster Totems and Devotion Shrines get the full multiplier on item " +
+                "rolls. Devotion points stay unchanged.", "{0:0}x");
+            Slider(p, "gold_multiplier", "Gold amount", 0.5, 50, 0.25,
                 "Gold per pile from monsters, chests and breakables.");
-            Slider(p, "rare_affix_multiplier", "Rare (green) affixes", 0.5, 10, 0.25,
+            Slider(p, "rare_affix_multiplier", "Rare (green) affixes", 0.5, 100, 0.25,
                 "Random-affix items: weight of rolls that include a rare affix.");
-            Slider(p, "double_affix_multiplier", "Prefix + Suffix", 0.5, 5, 0.25,
-                "Random-affix items: extra weight for rolls that get both a prefix and a suffix.");
+            Slider(p, "double_affix_multiplier", "Prefix + Suffix", 0.5, 100, 0.25,
+                "Extra weight for rolls with both a prefix and a suffix. Multiplies with the rare affix setting.");
             Slider(p, "plain_item_multiplier", "Plain / broken items", 0, 1, 0.05,
                 "Weight of white/broken rolls without affixes. 0 removes them wherever the table has other options.");
 
@@ -448,7 +447,7 @@ namespace EasierProgression
             Spin = new NumericUpDown
             {
                 Minimum = (decimal)lo, Maximum = (decimal)hi, Increment = (decimal)res,
-                DecimalPlaces = res < 1 ? 2 : 0, Width = S(64), TextAlign = HorizontalAlignment.Right,
+                DecimalPlaces = res < 1 ? 2 : 0, Width = S(76), TextAlign = HorizontalAlignment.Right,
             };
             Shown = new Label { AutoSize = false, Width = S(60), TextAlign = ContentAlignment.MiddleRight, Anchor = AnchorStyles.Right };
             Bar.Scroll += (_, __) => Value = Math.Round(lo + Bar.Value * res, 4);

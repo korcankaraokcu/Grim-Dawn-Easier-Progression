@@ -14,6 +14,7 @@ namespace EasierProgression
     {
         public const string DefaultModName = "EasierProgression";
         public const int MaxDropAmountMultiplier = 50;
+        public const int MaxBlueprintMultiplier = 50;
 
         // --- Experience
         public double XpMultiplier { get; set; } = 2.0;            // monster-kill XP x
@@ -28,6 +29,7 @@ namespace EasierProgression
         public double MiMultiplier { get; set; } = 1.5;            // Monster Infrequents (green named base items) x
         public double EpicMultiplier { get; set; } = 2.0;          // Epic (blue) x
         public double LegendaryMultiplier { get; set; } = 2.0;     // Legendary + Mythical (purple) x
+        public double BlueprintMultiplier { get; set; } = 2.0;     // crafting recipe weight x
 
         // --- Drop amount
         public double DropAmountMultiplier { get; set; } = 2.0;    // whole number: monster slot chances (cap 100%) and item roll counts x
@@ -78,7 +80,8 @@ namespace EasierProgression
         /// <summary>Known keys with a value of the right type are taken; anything else keeps its default.</summary>
         public static Settings FromPairs(IEnumerable<KeyValuePair<string, object>> pairs)
         {
-            var s = new Settings();
+            // Files saved before the recipe slider existed keep their original loot balance.
+            var s = new Settings { BlueprintMultiplier = 1.0 };
             foreach (var kv in pairs)
             {
                 if (!ByKey.TryGetValue(kv.Key, out var p)) continue;
@@ -101,6 +104,8 @@ namespace EasierProgression
                 double v = (double)this[k];
                 if (!(v > 0) || double.IsInfinity(v)) errs.Add($"{k} must be > 0");
             }
+            if (!(BlueprintMultiplier >= 1 && BlueprintMultiplier <= MaxBlueprintMultiplier))
+                errs.Add($"blueprint_multiplier must be between 1 and {MaxBlueprintMultiplier}");
             if (DropAmountMultiplier < 1 || DropAmountMultiplier > MaxDropAmountMultiplier ||
                 DropAmountMultiplier != Math.Truncate(DropAmountMultiplier))
                 errs.Add($"drop_amount_multiplier must be a whole number from 1 to {MaxDropAmountMultiplier}");
@@ -117,12 +122,14 @@ namespace EasierProgression
 
         // ------------------------------------------------------------------ presets
         static Dictionary<string, object> P(double xp, double gain, bool noDim, bool bags, double mi, double epic,
-            double leg, double drop, double gold, double rare, double dbl, double plain, double rollMin) =>
+            double leg, double drop, double gold, double rare, double dbl, double plain, double rollMin,
+            double blueprints) =>
             new Dictionary<string, object>
             {
                 ["xp_multiplier"] = xp, ["faction_gain_multiplier"] = gain, ["faction_hostile_multiplier"] = 1.0,
                 ["faction_no_diminishing"] = noDim, ["free_inventory_bags"] = bags,
                 ["mi_multiplier"] = mi, ["epic_multiplier"] = epic, ["legendary_multiplier"] = leg,
+                ["blueprint_multiplier"] = blueprints,
                 ["drop_amount_multiplier"] = drop, ["gold_multiplier"] = gold,
                 ["rare_affix_multiplier"] = rare, ["double_affix_multiplier"] = dbl, ["plain_item_multiplier"] = plain,
                 ["roll_min_percent"] = rollMin, ["roll_max_percent"] = 100.0,
@@ -133,13 +140,13 @@ namespace EasierProgression
             new List<KeyValuePair<string, Dictionary<string, object>>>
             {
                 new KeyValuePair<string, Dictionary<string, object>>("Vanilla (no changes)",
-                    P(1.0, 1.0, false, false, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0)),
+                    P(1.0, 1.0, false, false, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, blueprints: 1.0)),
                 new KeyValuePair<string, Dictionary<string, object>>("Light",
-                    P(1.5, 2.0, false, true, 1.25, 1.5, 1.5, 2.0, 1.5, 1.5, 1.25, 0.75, 25.0)),
+                    P(1.5, 2.0, false, true, 1.25, 1.5, 1.5, 2.0, 1.5, 1.5, 1.25, 0.75, 25.0, blueprints: 1.5)),
                 new KeyValuePair<string, Dictionary<string, object>>("Medium",
-                    P(2.0, 3.0, false, true, 1.5, 2.0, 2.0, 2.0, 2.0, 2.0, 1.5, 0.5, 50.0)),
+                    P(2.0, 3.0, false, true, 1.5, 2.0, 2.0, 2.0, 2.0, 2.0, 1.5, 0.5, 50.0, blueprints: 2.0)),
                 new KeyValuePair<string, Dictionary<string, object>>("Generous",
-                    P(3.0, 5.0, true, true, 2.0, 3.0, 4.0, 3.0, 3.0, 3.0, 2.0, 0.25, 75.0)),
+                    P(3.0, 5.0, true, true, 2.0, 3.0, 4.0, 3.0, 3.0, 3.0, 2.0, 0.25, 75.0, blueprints: 4.0)),
             };
 
         public static Dictionary<string, object> PresetValues(string name) =>

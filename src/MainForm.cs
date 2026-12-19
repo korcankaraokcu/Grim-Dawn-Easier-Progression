@@ -117,6 +117,9 @@ namespace EasierProgression
             Slider(p, "epic_multiplier", "Epic", 0.5, 50, 0.25, "Relative chance that a drop is an Epic item.");
             Slider(p, "mi_multiplier", "Monster Infrequents", 0.5, 50, 0.25,
                 "Relative chance of green named 'monster infrequent' base items.");
+            Slider(p, "blueprint_multiplier", "Blueprints / Recipes", 1, Settings.MaxBlueprintMultiplier, 0.25,
+                "Multiplies the weight of crafting recipes when they compete with other loot. " +
+                "A higher value leaves less room for other items. The number of drops stays the same.");
             Slider(p, "drop_amount_multiplier", "Drop rate", 1, Settings.MaxDropAmountMultiplier, 1,
                 "Multiplies each monster loot slot's chance up to 100%, with at most one item per slot. " +
                 "Chests, breakables, Monster Totems and Devotion Shrines get the full multiplier on item " +

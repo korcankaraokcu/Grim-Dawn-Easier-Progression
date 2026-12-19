@@ -256,6 +256,9 @@ namespace EasierProgression
         sealed class Shares
         {
             public double[][] P = new double[MaxLevel][], Q = new double[MaxLevel][];
+            // Relative change in the total weight of this branch from boosting recipes.
+            // P and Q describe gear rarity alone, before applying this factor.
+            public double BlueprintFactor = 1;
         }
 
         /// <summary>One stretch of levels inside a weighted choice where nothing underneath changes.</summary>
@@ -287,6 +290,8 @@ namespace EasierProgression
         {
             readonly Db db;
             readonly Settings s;
+            public bool AdjustGear { get; }
+            readonly Shares blueprint;
             // A key with a null value = being computed (cycle guard) or no result.
             readonly Dictionary<string, Shares> memo = new Dictionary<string, Shares>(StringComparer.Ordinal);
             readonly Dictionary<string, Dictionary<string, double>> plans =
@@ -296,6 +301,9 @@ namespace EasierProgression
             {
                 this.db = db;
                 this.s = s;
+                AdjustGear = !Near1(s.MiMultiplier) || !Near1(s.EpicMultiplier) || !Near1(s.LegendaryMultiplier);
+                var other = LeafShares[NonGear];
+                blueprint = new Shares { P = other.P, Q = other.Q, BlueprintFactor = s.BlueprintMultiplier };
             }
 
             /// <summary>Tier shares of a loot record, or null if it never gives anything.</summary>
@@ -322,6 +330,9 @@ namespace EasierProgression
                         if (sub == "" || Math.Min(hi, MaxLevel + 1) <= Math.Max(lo, 1)) continue;
                         var r = Node(sub, depth + 1);
                         if (r == null) continue;
+                        // Some recipe tables give gear until the first recipe unlocks. One parent
+                        // weight serves all levels, so use the most recipe-rich eligible band.
+                        res.BlueprintFactor = Math.Max(res.BlueprintFactor, r.BlueprintFactor);
                         for (int l = Math.Max(1, (int)Math.Ceiling(lo)); l < hi && l <= MaxLevel; l++)
                         {
                             if (res.P[l - 1] != null || r.P[l - 1] == null) continue; // first match wins
@@ -340,6 +351,8 @@ namespace EasierProgression
                     plans[name] = plan.Factors ?? new Dictionary<string, double>();
                     res = plan.Shares;
                 }
+                else if (cls == "ItemArtifactFormula")
+                    res = blueprint;
                 else
                     res = LeafShares[ItemTier(rec)];
                 memo[name] = res;
@@ -384,7 +397,8 @@ namespace EasierProgression
                 }
                 if (bands.Count == 0) return (null, null);
 
-                var g = FitWeights(rows.Select(row => row.W).ToArray(), bands);
+                var g = AdjustGear ? FitWeights(rows.Select(row => row.W).ToArray(), bands)
+                                   : Enumerable.Repeat(1.0, rows.Count).ToArray();
 
                 var factors = new Dictionary<string, double>(StringComparer.Ordinal);
                 for (int i = 0; i < rows.Count; i++) factors[rows[i].Wk] = g[i];
@@ -409,20 +423,38 @@ namespace EasierProgression
                         res.Q[l] = keep ? q : null;
                     }
                 }
+                // A branch with recipe share p needs a weight factor of 1 + p*(multiplier-1).
+                // Pass the weighted mean up the tree so the normalization at each child cancels
+                // at its parent. A recipe several tables deep gets the multiplier only once.
+                if (rows.Any(row => row.R.BlueprintFactor > 1))
+                {
+                    double total = 0, boosted = 0;
+                    for (int i = 0; i < rows.Count; i++)
+                    {
+                        double weight = rows[i].W * g[i];
+                        total += weight;
+                        boosted += weight * rows[i].R.BlueprintFactor;
+                        factors[rows[i].Wk] *= rows[i].R.BlueprintFactor;
+                    }
+                    if (total > 0) res.BlueprintFactor = boosted / total;
+                }
                 return (res, factors);
             }
 
             /// <summary>weightKey -> factor for one weighted choice of a record.</summary>
             public Dictionary<string, double> GroupFactors(string name, Record rec, string group,
-                                                           List<(string Name, string Weight)> entries)
+                                                           List<(string Name, string Weight)> entries,
+                                                           out double blueprintFactor)
             {
                 string cls = rec.Str("Class");
                 if (group == "" && cls != null && WeightedTableClasses.Contains(cls))
                 {
-                    Node(name);
+                    blueprintFactor = Node(name)?.BlueprintFactor ?? 1;
                     return plans.TryGetValue(name, out var pf) ? pf : new Dictionary<string, double>();
                 }
-                return Plan(rec, entries, 0).Factors ?? new Dictionary<string, double>();
+                var plan = Plan(rec, entries, 0);
+                blueprintFactor = plan.Shares?.BlueprintFactor ?? 1;
+                return plan.Factors ?? new Dictionary<string, double>();
             }
         }
 
@@ -736,13 +768,40 @@ namespace EasierProgression
             return x;
         }
 
-        /// <summary>Multiply the chance of each Epic/Legendary/MI item by its multiplier.
-        /// The number of drops stays the same; common items give up the share (see TierTargets).</summary>
+        // Each position is a separate choice between loot sets. Preserve its original total
+        // and leave guaranteed rolls, zero weights and missing positions alone.
+        static void BoostChestBlueprints(Record rec, Dictionary<string, double> factors,
+                                         List<KeyValuePair<string, List<double>>> edits)
+        {
+            var sets = rec.Keys.Where(k => ChestChance.IsMatch(k))
+                .Select(k => (Key: k, Weights: rec.AllNum(k), Factor: factors.TryGetValue(k, out var f) ? f : 1))
+                .ToList();
+            if (sets.Count == 0) return;
+            int positions = sets.Max(set => set.Weights.Count);
+            for (int i = 0; i < positions; i++)
+            {
+                double total = 0, boosted = 0;
+                foreach (var set in sets)
+                {
+                    if (i >= set.Weights.Count || set.Weights[i] <= 0) continue;
+                    total += set.Weights[i];
+                    boosted += set.Weights[i] * set.Factor;
+                }
+                if (boosted <= total) continue;
+                foreach (var set in sets)
+                    if (i < set.Weights.Count && set.Weights[i] > 0)
+                        set.Weights[i] *= set.Factor * total / boosted;
+            }
+            foreach (var set in sets)
+                if (!set.Weights.SequenceEqual(rec[set.Key].Nums)) edits.Add(Edit(set.Key, set.Weights));
+        }
+
+        /// <summary>Fit gear rarity first, then reweight crafting recipes within the same rolls.</summary>
         static void ApplyItemRarity(Ctx c)
         {
             var s = c.S;
-            if (Near1(s.MiMultiplier) && Near1(s.EpicMultiplier) && Near1(s.LegendaryMultiplier)) return;
             var plan = new RarityPlan(c.Db, s);
+            if (!plan.AdjustGear && Near1(s.BlueprintMultiplier)) return;
             int tables = 0, droppers = 0, chests = 0;
             foreach (var kv in c.Db)
             {
@@ -751,10 +810,13 @@ namespace EasierProgression
                 var groups = WeightGroups(rec);
                 if (groups.Count == 0) continue;
                 var edits = new List<KeyValuePair<string, List<double>>>();
+                var chestFactors = new Dictionary<string, double>();
                 foreach (var g in groups)
                 {
-                    var factors = plan.GroupFactors(name, rec, g.Key, g.Value)
+                    var factors = plan.GroupFactors(name, rec, g.Key, g.Value, out double blueprintFactor)
                         .Where(x => rec[x.Key] != null).ToList();
+                    if (blueprintFactor > 1 && string.Equals(rec.Str("templateName"), ChestTemplate, StringComparison.OrdinalIgnoreCase))
+                        chestFactors[$"loot{g.Key}Chance"] = blueprintFactor;
                     var pos = factors.Select(x => x.Value).Where(v => v > 0).ToList();
                     // Weights are relative: scaling a whole group by one factor changes nothing.
                     // (A factor of 0 does change it: that entry's share goes to the others.)
@@ -763,6 +825,10 @@ namespace EasierProgression
                     if (!anyZero && pos.Max() - pos.Min() < 1e-6 * pos.Max()) continue;
                     // Rescale so no weight shrinks (keeps precision for small integer weights).
                     double k = 1.0 / pos.Min();
+                    // A fractional boost on an integer weight of 1 can otherwise round away.
+                    if (blueprintFactor > 1 && factors.Any(x => rec[x.Key].Type == FieldType.Int &&
+                        rec[x.Key].Nums.Any(v => Math.Abs(v * x.Value * k - Math.Round(v * x.Value * k)) > 1e-6)))
+                        k *= 1000;
                     double peak = factors.Max(x => (rec[x.Key].Nums.Count > 0 ? rec[x.Key].Nums.Max() : 0) * x.Value * k);
                     if (peak > 1e9) k *= 1e9 / peak;
                     foreach (var x in factors)
@@ -772,6 +838,7 @@ namespace EasierProgression
                         if (!nv.SequenceEqual(f.Nums)) edits.Add(new KeyValuePair<string, List<double>>(x.Key, nv));
                     }
                 }
+                if (chestFactors.Count > 0) BoostChestBlueprints(rec, chestFactors, edits);
                 if (edits.Count == 0) continue;
                 var copy = c.Changed(name);
                 foreach (var e in edits) copy.SetNums(e.Key, e.Value, FieldType.Float);
@@ -907,7 +974,8 @@ namespace EasierProgression
                 throw new InvalidOperationException($"Too many loot positions for an ARZ field in {original.Name}");
             foreach (var key in keys)
             {
-                var field = original[key];
+                // Repeat the weights after any blueprint adjustment.
+                var field = copy[key];
                 // Unused loot sets often have just one zero. Align them with the longer rows.
                 var weights = new double[positions * multiplier];
                 for (int i = 0; i < field.Nums.Count; i++)

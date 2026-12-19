@@ -11,11 +11,21 @@ static class MultiplierTests
 
     static void Main()
     {
-        var settings = new Settings { DropAmountMultiplier = 50, RareAffixMultiplier = 100, DoubleAffixMultiplier = 100,
+        var settings = new Settings { DropAmountMultiplier = 50, BlueprintMultiplier = 50, RareAffixMultiplier = 100, DoubleAffixMultiplier = 100,
             LegendaryMultiplier = 50, EpicMultiplier = 50, MiMultiplier = 50, XpMultiplier = 20, GoldMultiplier = 50 };
         Require(settings.Validate().Count == 0, "Maximum settings must be valid");
         foreach (double invalid in new[] { 0, 49.5, 51 })
             Require(new Settings { DropAmountMultiplier = invalid }.Validate().Count > 0, "Invalid drop rate accepted");
+        foreach (double invalid in new[] { 0.99, 50.01, double.NaN, double.PositiveInfinity })
+            Require(new Settings { BlueprintMultiplier = invalid }.Validate().Count > 0, "Invalid blueprint rate accepted");
+        foreach (var (name, expected) in new[] { ("Vanilla (no changes)", 1.0), ("Light", 1.5), ("Medium", 2.0), ("Generous", 4.0) })
+            Require(Settings.FromPairs(Settings.PresetValues(name)).BlueprintMultiplier == expected,
+                    $"Unexpected recipe weight for {name}");
+        Require(new Settings().BlueprintMultiplier == 2, "New settings should match Medium");
+        var savedSettings = new Settings { BlueprintMultiplier = 7.5, Preset = "Generous" }.ToPairs();
+        Require(Settings.FromPairs(savedSettings).BlueprintMultiplier == 7.5, "Keep custom recipe weights");
+        savedSettings.RemoveAll(pair => pair.Key == "blueprint_multiplier");
+        Require(Settings.FromPairs(savedSettings).BlueprintMultiplier == 1, "Old settings must keep vanilla recipe weights");
 
         var db = new Db();
         Record Add(string name, string cls)
@@ -62,6 +72,51 @@ static class MultiplierTests
         double boost = 10000 * edited.Num("lootWeight2") / (edited.Num("lootWeight1") + edited.Num("lootWeight2"));
         Require(boost > 2 && boost <= 50, "An unchanged Epic target should not cancel the Legendary boost");
 
+        // A recipe can be behind a level gate and several mixed tables. Its odds against
+        // either material must be boosted once, regardless of how deep it is in the tree.
+        Add("recipe", "ItemArtifactFormula");
+        Add("material", "QuestItem");
+        var gate = Add("gate", "LevelTable");
+        gate.SetNums("levels", new[] { 1.0, 10.0 }, FieldType.Int);
+        gate.SetStrs("records", new[] { "common", "recipe" });
+        var inner = Add("inner", "LootItemTable_DynWeight");
+        Entry(inner, 1, "gate", 1);
+        Entry(inner, 2, "material", 1);
+        var outer = Add("outer", "LootMasterTable");
+        Entry(outer, 1, "inner", 1);
+        Entry(outer, 2, "material", 1);
+        var monster = Add("monster", "Monster");
+        monster.SetNums("chanceToEquipMisc1", new[] { 20.0 }, FieldType.Float);
+        monster.SetStr("lootMisc1Item1", "recipe");
+        monster.SetStr("lootMisc1Item2", "material");
+        monster.SetNums("chanceToEquipMisc1Item1", new[] { 20.0 }, FieldType.Int);
+        monster.SetNums("chanceToEquipMisc1Item2", new[] { 80.0 }, FieldType.Int);
+        var recipes = Settings.FromPairs(Settings.Presets[0].Value);
+        Require(Transforms.BuildRecords(db, recipes, _ => { }).Records.Count == 0, "Vanilla must leave loot unchanged");
+        recipes["blueprint_multiplier"] = 1.25;
+        var changes = Transforms.BuildRecords(db, recipes, _ => { }).Records;
+        Require(changes.Count == 3, "Only the mixed recipe tables and the monster should change");
+        double Ratio(Record r) => r.Num("lootWeight1") / r.Num("lootWeight2");
+        Require(Math.Abs(Ratio(changes["inner"]) - 1.25) < 1e-6, "Keep fractional recipe weights");
+        Require(Math.Abs(Ratio(changes["outer"]) - 1.125) < 1e-6, "Boost only the recipe portion of a mixed branch");
+        Require(changes["monster"].Num("chanceToEquipMisc1") == 20 &&
+                changes["monster"].Num("chanceToEquipMisc1Item1") == 25, "Keep monster slot chance unchanged");
+        Require(Ratio(inner) == 1 && Ratio(outer) == 1, "Rebuilds must use the original weights");
+
+        var mixed = Add("mixed", "LootMasterTable");
+        Entry(mixed, 1, "common", 8000);
+        Entry(mixed, 2, "epic", 1000);
+        Entry(mixed, 3, "recipe", 1000);
+        var combined = Settings.FromPairs(recipes.ToPairs());
+        combined.EpicMultiplier = 2;
+        combined.BlueprintMultiplier = 1;
+        var gearOnly = Transforms.BuildRecords(db, combined, _ => { }).Records["mixed"];
+        combined.BlueprintMultiplier = 5;
+        var both = Transforms.BuildRecords(db, combined, _ => { }).Records["mixed"];
+        Require(Math.Abs(Ratio(both) - Ratio(gearOnly)) < 0.01, "Preserve the adjusted common to Epic ratio");
+        double RecipeOdds(Record r) => r.Num("lootWeight3") / (r.Num("lootWeight1") + r.Num("lootWeight2"));
+        Require(Math.Abs(RecipeOdds(both) / RecipeOdds(gearOnly) - 5) < 0.01, "Stack recipe odds with gear settings");
+
         // Exercise the archive filter too. Both reward types live outside the chest directories.
         Record Reward(string name, string equation)
         {
@@ -84,6 +139,22 @@ static class MultiplierTests
             Reward("records/interactive/totemloot/totem_loot_a01.dbr", "numberOfPlayers*2+5"),
             Reward("records/interactive/devotionloot/devotion_loot_a01.dbr", "numberOfPlayers*1+2"),
         };
+        var chest = Reward("chest", "2");
+        chest.SetStr("loot1Name1", "recipe");
+        chest.SetStr("loot2Name1", "material");
+        recipes.BlueprintMultiplier = 3;
+        foreach (int rate in new[] { 1, 2 })
+        {
+            recipes.DropAmountMultiplier = rate;
+            var reward = Transforms.BuildRecords(db, recipes, _ => { }).Records["chest"];
+            var a = reward.AllNum("loot1Chance");
+            var b = reward.AllNum("loot2Chance");
+            Require(a.Count == 13 * rate && a[0] == 1000 && a[rate] == 0, "Keep guaranteed and disabled rolls");
+            for (int i = 0; i < a.Count; i++)
+                Require(Math.Abs(a[i] + b[i] - 1000) < 1e-6, "Keep each roll's total weight");
+            for (int i = 2 * rate; i < 3 * rate; i++)
+                Require(a[i] == 500 && b[i] == 500, "Apply the recipe boost before repeating chest rolls");
+        }
         var temp = Directory.CreateTempSubdirectory();
         try
         {

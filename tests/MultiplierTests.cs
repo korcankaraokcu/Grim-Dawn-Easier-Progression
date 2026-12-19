@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using EasierProgression;
 
 static class MultiplierTests
@@ -139,6 +140,101 @@ static class MultiplierTests
             Reward("records/interactive/totemloot/totem_loot_a01.dbr", "numberOfPlayers*2+5"),
             Reward("records/interactive/devotionloot/devotion_loot_a01.dbr", "numberOfPlayers*1+2"),
         };
+        var gear = Settings.FromPairs(Settings.Presets[0].Value);
+        gear.EpicMultiplier = 10;
+        var fivePercent = Reward("fivePercent", "4");
+        fivePercent.SetNums("loot1Chance", new double[] { 50, 0, 1000, 25 }, FieldType.Float);
+        fivePercent.SetNums("loot2Chance", new double[] { 950, 1000, 0, 475 }, FieldType.Float);
+        fivePercent.SetNums("loot3Chance", new double[] { 0, 0, 0, 500 }, FieldType.Float);
+        fivePercent.SetStr("loot3Name1", "material");
+        fivePercent.SetNums("loot3Weight1", new[] { 1.0 }, FieldType.Int);
+        var boosted = Transforms.BuildRecords(db, gear, _ => { }).Records["fivePercent"];
+        Require(boosted.AllNum("loot1Chance").SequenceEqual(new double[] { 500, 0, 1000, 250 }),
+                "10x should raise a 5% Epic set to 50% without enabling disabled or changing guaranteed rolls");
+        Require(boosted.AllNum("loot2Chance")[3] == 250 && boosted.AllNum("loot3Chance")[3] == 500,
+                "Take the extra chance from ordinary gear only");
+
+        // A mixed 5% group contains 4% Epic and 1% Legendary across the entire roll.
+        // At Epic 10x it should own 41% of the roll, with the split adjusted inside.
+        var pool = Reward("pool", "1");
+        pool.SetNums("loot1Chance", new[] { 50.0 }, FieldType.Float);
+        pool.SetNums("loot2Chance", new[] { 950.0 }, FieldType.Float);
+        pool.SetNums("loot1Weight1", new[] { 400.0 }, FieldType.Int);
+        pool.SetStr("loot1Name2", "legendary");
+        pool.SetNums("loot1Weight2", new[] { 100.0 }, FieldType.Int);
+        var expanded = Transforms.BuildRecords(db, gear, _ => { }).Records["pool"];
+        double poolEpic = expanded.Num("loot1Weight1") / (expanded.Num("loot1Weight1") + expanded.Num("loot1Weight2"));
+        Require(Math.Abs(expanded.Num("loot1Chance") - 410) < 1e-6 &&
+                Math.Abs(poolEpic * expanded.Num("loot1Chance") - 400) < 0.1,
+                "Change both the group chance and its internal Epic share");
+
+        var tiers = Reward("tiers", "1");
+        foreach (var (index, name, weight) in new[] { (1, "epic", 10), (2, "legendary", 20),
+                                                     (3, "rare", 30), (4, "common", 940) })
+        {
+            tiers.SetNums($"loot{index}Chance", new[] { (double)weight }, FieldType.Float);
+            tiers.SetStr($"loot{index}Name1", name);
+            tiers.SetNums($"loot{index}Weight1", new[] { 1.0 }, FieldType.Int);
+        }
+        gear.LegendaryMultiplier = 3;
+        gear.MiMultiplier = 4;
+        gear.DropAmountMultiplier = 2;
+        var spread = Transforms.BuildRecords(db, gear, _ => { }).Records["tiers"];
+        Require(spread.AllNum("loot1Chance")[1] == 100 && spread.AllNum("loot2Chance")[1] == 60 &&
+                spread.AllNum("loot3Chance")[1] == 120 && spread.AllNum("loot4Chance")[1] == 720,
+                "Apply Epic, Legendary and MI multipliers before repeating rolls");
+        gear.EpicMultiplier = gear.LegendaryMultiplier = 50;
+        var capped = Transforms.BuildRecords(db, gear, _ => { }).Records["tiers"];
+        Require(Math.Abs(capped.Num("loot1Chance") - 1000.0 / 3) < 1e-6 &&
+                Math.Abs(capped.Num("loot2Chance") - 2000.0 / 3) < 1e-6 &&
+                capped.Num("loot3Chance") == 0 && capped.Num("loot4Chance") == 0,
+                "When full, split the gear budget between Epic and Legendary sets proportionally");
+
+        var nested = Reward("nested", "3");
+        var sub = Add("sub", "LootMasterTable");
+        Entry(sub, 1, "epic", 100);
+        Entry(sub, 2, "common", 900);
+        nested.SetStr("loot1Name1", "sub");
+        gear = Settings.FromPairs(Settings.Presets[0].Value);
+        gear.EpicMultiplier = 2;
+        var nestedChanges = Transforms.BuildRecords(db, gear, _ => { }).Records;
+        var subResult = nestedChanges["sub"];
+        var parent = nestedChanges.TryGetValue("nested", out var changedParent) ? changedParent : nested;
+        double epicChance = parent.AllNum("loot1Chance")[3] / 1000 * Ratio(subResult) / (1 + Ratio(subResult));
+        Require(Math.Abs(epicChance - 0.10) < 0.001, "Already adjusted sub-tables must not be boosted twice");
+
+        // A special reward can look like ordinary gear below its unlock level.
+        var fallback = Add("fallback", "LevelTable");
+        fallback.SetNums("levels", new[] { 1.0, 50.0 }, FieldType.Int);
+        fallback.SetStrs("records", new[] { "common", "legendary" });
+        var protectedRoll = Reward("protected", "3");
+        protectedRoll.SetStr("loot2Name1", "fallback");
+        Require(!Transforms.BuildRecords(db, gear, _ => { }).Records.ContainsKey("protected"),
+                "An early fallback must not take weight from a later special reward");
+        var gated = Add("gated", "LevelTable");
+        gated.SetNums("levels", new[] { 50.0 }, FieldType.Int);
+        gated.SetStr("records", "epic");
+        var late = Reward("late", "3");
+        late.SetStr("loot1Name1", "gated");
+        var limited = Transforms.BuildRecords(db, gear, _ => { }).Records["late"];
+        Require(limited.AllNum("loot1Chance")[3] > 500 && limited.AllNum("loot2Chance")[3] > 0,
+                "Keep a viable ordinary group below the Epic unlock level");
+
+        var withRecipe = Reward("withrecipe", "3");
+        withRecipe.SetStr("loot1Name2", "recipe");
+        withRecipe.SetNums("loot1Weight2", new[] { 10.0 }, FieldType.Int);
+        withRecipe.SetStr("loot3Name1", "material");
+        withRecipe.SetNums("loot3Weight1", new[] { 10.0 }, FieldType.Int);
+        withRecipe.SetNums("loot3Chance", new double[] { 0, 0, 500 }, FieldType.Float);
+        gear.BlueprintMultiplier = 3;
+        gear.EpicMultiplier = 1;
+        var recipeOnly = Transforms.BuildRecords(db, gear, _ => { }).Records["withrecipe"];
+        gear.EpicMultiplier = 2;
+        var together = Transforms.BuildRecords(db, gear, _ => { }).Records["withrecipe"];
+        Require(together.AllNum("loot1Chance")[2] > recipeOnly.AllNum("loot1Chance")[2] &&
+                Math.Abs(together.AllNum("loot3Chance")[2] - recipeOnly.AllNum("loot3Chance")[2]) < 1e-6,
+                "Exchanging gear sets must preserve separate materials even with boosted recipes");
+
         var chest = Reward("chest", "2");
         chest.SetStr("loot1Name1", "recipe");
         chest.SetStr("loot2Name1", "material");

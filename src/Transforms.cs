@@ -444,16 +444,16 @@ namespace EasierProgression
             /// <summary>weightKey -> factor for one weighted choice of a record.</summary>
             public Dictionary<string, double> GroupFactors(string name, Record rec, string group,
                                                            List<(string Name, string Weight)> entries,
-                                                           out double blueprintFactor)
+                                                           out Shares shares)
             {
                 string cls = rec.Str("Class");
                 if (group == "" && cls != null && WeightedTableClasses.Contains(cls))
                 {
-                    blueprintFactor = Node(name)?.BlueprintFactor ?? 1;
+                    shares = Node(name);
                     return plans.TryGetValue(name, out var pf) ? pf : new Dictionary<string, double>();
                 }
                 var plan = Plan(rec, entries, 0);
-                blueprintFactor = plan.Shares?.BlueprintFactor ?? 1;
+                shares = plan.Shares;
                 return plan.Factors ?? new Dictionary<string, double>();
             }
         }
@@ -768,29 +768,129 @@ namespace EasierProgression
             return x;
         }
 
-        // Each position is a separate choice between loot sets. Preserve its original total
-        // and leave guaranteed rolls, zero weights and missing positions alone.
-        static void BoostChestBlueprints(Record rec, Dictionary<string, double> factors,
-                                         List<KeyValuePair<string, List<double>>> edits)
+        // A fixed reward first picks a set for this roll (lootNChance), then an item
+        // inside it (lootNWeightM). The latter is already planned by RarityPlan.
+        sealed class RewardSet
+        {
+            public readonly string Key;
+            public readonly List<double> Weights;
+            public readonly Shares Shares;
+            public readonly bool Ordinary;
+            public double BlueprintFactor => Shares?.BlueprintFactor ?? 1;
+
+            public RewardSet(Record record, string key, Shares shares)
+            {
+                Key = key;
+                Weights = record.AllNum(key);
+                Shares = shares;
+                // A low-level fallback may give special gear or materials later.
+                // Only consistently ordinary sets can give up weight.
+                Ordinary = shares != null && shares.P.All(p => p == null || p[0] >= 1 - 1e-12);
+            }
+        }
+
+        // Allocate the roll's tier targets to the sets that originally supplied each tier.
+        // Divide by the fraction of upgraded gear each set now produces, so a child that
+        // already achieved its target needs no further boost. Ordinary sets split the rest.
+        static void AdjustRewardGear(RewardSet[] sets, int position, Settings s)
+        {
+            var weights = sets.Select(set => set.Weights[position]).ToArray();
+            var delta = new double[sets.Length];
+            var wanted = new double[sets.Length];
+            var special = new List<(int Index, double[] Vanilla, double Upgraded)>();
+            var vanilla = new double[Tiers];
+            int levels = 0;
+            for (int l = 0; l < MaxLevel; l++)
+            {
+                // Only compete for this level's gear rolls. Keep dedicated materials,
+                // components and unavailable or unknown sets at their original weights.
+                special.Clear();
+                double total = 0, ordinary = 0;
+                Array.Clear(vanilla, 0, Tiers);
+                for (int i = 0; i < sets.Length; i++)
+                {
+                    var p = sets[i].Shares?.P[l];
+                    var q = sets[i].Shares?.Q[l];
+                    if (p == null || q == null) continue;
+                    double upgraded = q[1] + q[2] + q[3];
+                    if (sets[i].Ordinary) ordinary += weights[i];
+                    else if (upgraded > 0) special.Add((i, p, upgraded));
+                    else continue;
+                    total += weights[i];
+                    for (int t = 0; t < Tiers; t++) vanilla[t] += weights[i] * p[t];
+                }
+                // With no ordinary set to exchange weight with, leave the split between
+                // special rewards alone. Their internal item weights were already fitted.
+                if (ordinary == 0) continue;
+                if (special.Count == 0)
+                {
+                    // Count an unchanged vote if a level-gated table has no fallback.
+                    // Otherwise a capped boost could remove the only available gear.
+                    if (sets.Any(set => set.Shares != null && set.Shares.Q[l] == null)) levels++;
+                    continue;
+                }
+                for (int t = 0; t < Tiers; t++) vanilla[t] /= total;
+                if ((vanilla[1] == 0 || Near1(s.MiMultiplier)) &&
+                    (vanilla[2] == 0 || Near1(s.EpicMultiplier)) &&
+                    (vanilla[3] == 0 || Near1(s.LegendaryMultiplier))) continue;
+
+                var target = TierTargets(vanilla, s);
+                double requested = 0;
+                foreach (var (i, p, upgraded) in special)
+                {
+                    double share = 0;
+                    for (int t = 1; t < NonGear; t++)
+                        if (vanilla[t] > 0) share += p[t] * target[t] / vanilla[t];
+                    wanted[i] = weights[i] * share / upgraded;
+                    requested += wanted[i];
+                }
+                if (requested <= 0) continue;
+                bool full = requested >= total * (1 - 1e-12);
+                double scale = full ? total / requested : 1;
+                double rest = full ? 0 : (total - requested) / ordinary;
+                foreach (var entry in special)
+                    delta[entry.Index] += wanted[entry.Index] * scale - weights[entry.Index];
+                for (int i = 0; i < sets.Length; i++)
+                    if (sets[i].Ordinary && sets[i].Shares.Q[l] != null)
+                        delta[i] += weights[i] * (rest - 1);
+                levels++;
+            }
+            // Average the proposed changes because these weights are shared across levels.
+            if (levels == 0) return;
+            // Keep the same combined weight after recipe multipliers, so exchanging gear
+            // sets cannot indirectly take probability from a separate material set.
+            double before = 0, after = 0;
+            for (int i = 0; i < sets.Length; i++)
+            {
+                if (Math.Abs(delta[i]) <= weights[i] * levels * 1e-9) continue;
+                before += weights[i] * sets[i].BlueprintFactor;
+                weights[i] = Math.Max(0, weights[i] + delta[i] / levels);
+                after += weights[i] * sets[i].BlueprintFactor;
+            }
+            if (after == 0) return;
+            for (int i = 0; i < sets.Length; i++)
+                if (weights[i] != sets[i].Weights[position])
+                    sets[i].Weights[position] = weights[i] * before / after;
+        }
+
+        static void AdjustRewardSets(Record rec, Dictionary<string, Shares> shares, RarityPlan plan, Settings s,
+                                     List<KeyValuePair<string, List<double>>> edits)
         {
             var sets = rec.Keys.Where(k => ChestChance.IsMatch(k))
-                .Select(k => (Key: k, Weights: rec.AllNum(k), Factor: factors.TryGetValue(k, out var f) ? f : 1))
+                .Select(k => new RewardSet(rec, k, shares.TryGetValue(k, out var sh) ? sh : null))
                 .ToList();
             if (sets.Count == 0) return;
             int positions = sets.Max(set => set.Weights.Count);
             for (int i = 0; i < positions; i++)
             {
-                double total = 0, boosted = 0;
-                foreach (var set in sets)
-                {
-                    if (i >= set.Weights.Count || set.Weights[i] <= 0) continue;
-                    total += set.Weights[i];
-                    boosted += set.Weights[i] * set.Factor;
-                }
+                var active = sets.Where(set => i < set.Weights.Count && set.Weights[i] > 0).ToArray();
+                if (active.Length < 2) continue;
+                double total = active.Sum(set => set.Weights[i]);
+                double boosted = active.Sum(set => set.Weights[i] * set.BlueprintFactor);
+                if (plan.AdjustGear && active.Any(set => set.Ordinary)) AdjustRewardGear(active, i, s);
                 if (boosted <= total) continue;
-                foreach (var set in sets)
-                    if (i < set.Weights.Count && set.Weights[i] > 0)
-                        set.Weights[i] *= set.Factor * total / boosted;
+                foreach (var set in active)
+                    set.Weights[i] *= set.BlueprintFactor * total / boosted;
             }
             foreach (var set in sets)
                 if (!set.Weights.SequenceEqual(rec[set.Key].Nums)) edits.Add(Edit(set.Key, set.Weights));
@@ -810,13 +910,13 @@ namespace EasierProgression
                 var groups = WeightGroups(rec);
                 if (groups.Count == 0) continue;
                 var edits = new List<KeyValuePair<string, List<double>>>();
-                var chestFactors = new Dictionary<string, double>();
+                var rewardShares = new Dictionary<string, Shares>();
                 foreach (var g in groups)
                 {
-                    var factors = plan.GroupFactors(name, rec, g.Key, g.Value, out double blueprintFactor)
+                    var factors = plan.GroupFactors(name, rec, g.Key, g.Value, out var shares)
                         .Where(x => rec[x.Key] != null).ToList();
-                    if (blueprintFactor > 1 && string.Equals(rec.Str("templateName"), ChestTemplate, StringComparison.OrdinalIgnoreCase))
-                        chestFactors[$"loot{g.Key}Chance"] = blueprintFactor;
+                    if (shares != null && string.Equals(rec.Str("templateName"), ChestTemplate, StringComparison.OrdinalIgnoreCase))
+                        rewardShares[$"loot{g.Key}Chance"] = shares;
                     var pos = factors.Select(x => x.Value).Where(v => v > 0).ToList();
                     // Weights are relative: scaling a whole group by one factor changes nothing.
                     // (A factor of 0 does change it: that entry's share goes to the others.)
@@ -826,7 +926,7 @@ namespace EasierProgression
                     // Rescale so no weight shrinks (keeps precision for small integer weights).
                     double k = 1.0 / pos.Min();
                     // A fractional boost on an integer weight of 1 can otherwise round away.
-                    if (blueprintFactor > 1 && factors.Any(x => rec[x.Key].Type == FieldType.Int &&
+                    if (shares?.BlueprintFactor > 1 && factors.Any(x => rec[x.Key].Type == FieldType.Int &&
                         rec[x.Key].Nums.Any(v => Math.Abs(v * x.Value * k - Math.Round(v * x.Value * k)) > 1e-6)))
                         k *= 1000;
                     double peak = factors.Max(x => (rec[x.Key].Nums.Count > 0 ? rec[x.Key].Nums.Max() : 0) * x.Value * k);
@@ -838,7 +938,7 @@ namespace EasierProgression
                         if (!nv.SequenceEqual(f.Nums)) edits.Add(new KeyValuePair<string, List<double>>(x.Key, nv));
                     }
                 }
-                if (chestFactors.Count > 0) BoostChestBlueprints(rec, chestFactors, edits);
+                if (rewardShares.Count > 0) AdjustRewardSets(rec, rewardShares, plan, s, edits);
                 if (edits.Count == 0) continue;
                 var copy = c.Changed(name);
                 foreach (var e in edits) copy.SetNums(e.Key, e.Value, FieldType.Float);

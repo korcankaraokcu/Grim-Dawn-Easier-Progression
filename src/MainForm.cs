@@ -127,7 +127,7 @@ namespace EasierProgression
             Slider(p, "gold_multiplier", "Gold amount", 0.5, 50, 0.25,
                 "Gold per pile from monsters, chests and breakables.");
             Slider(p, "rare_affix_multiplier", "Rare (green) affixes", 0.5, 100, 0.25,
-                "Random-affix items: weight of rolls that include a rare affix.");
+                "Multiplies the roll weight once per rare affix. A rare prefix and a rare suffix apply it twice.");
             Slider(p, "double_affix_multiplier", "Prefix + Suffix", 0.5, 100, 0.25,
                 "Extra weight for rolls with both a prefix and a suffix. Multiplies with the rare affix setting.");
             Slider(p, "plain_item_multiplier", "Plain / broken items", 0, 1, 0.05,

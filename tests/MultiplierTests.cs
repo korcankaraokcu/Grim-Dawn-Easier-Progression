@@ -58,8 +58,40 @@ static class MultiplierTests
                 "Epic and Legendary should fill the slot");
         Require(Math.Abs(result.Num("lootWeight3") / result.Num("lootWeight4") - 4) < 0.01,
                 "Equal boosts must preserve the original 80/20 split");
-        Require(result.Num("rareBothPrefixSuffix") == 49_000_000 && result.Num("bothPrefixSuffix") == 1_000,
-                "Rare and double affix weights should stack");
+        void CheckLargeWeights(Record table)
+        {
+            double rarePair = table.Num("rareBothPrefixSuffix"), magicPair = table.Num("bothPrefixSuffix");
+            Require(magicPair > 0 && rarePair + magicPair <= int.MaxValue && rarePair / magicPair == 4_900_000,
+                    "Keep double rare odds intact when the unscaled weight exceeds Int32");
+        }
+        CheckLargeWeights(result);
+
+        var affixes = Add("affixes", "LootItemTable_DynWeight");
+        foreach (var key in new[] { "prefixOnly", "suffixOnly", "rarePrefixOnly", "rareSuffixOnly", "bothPrefixSuffix",
+                                    "normalPrefixRareSuffix", "rarePrefixNormalSuffix", "rareBothPrefixSuffix",
+                                    "brokenOnly", "noPrefixNoSuffix" })
+            affixes.SetNums(key, new[] { 10.0 }, FieldType.Int);
+        var rolls = Transforms.BuildRecords(db, new Settings {
+            RareAffixMultiplier = 3, DoubleAffixMultiplier = 2, PlainItemMultiplier = 0
+        }, _ => { }).Records["affixes"];
+        Require(rolls.Num("prefixOnly") == 10 && rolls.Num("suffixOnly") == 10 &&
+                rolls.Num("rarePrefixOnly") == 30 && rolls.Num("rareSuffixOnly") == 30,
+                "Only rare single affixes get the rare multiplier");
+        Require(rolls.Num("bothPrefixSuffix") == 20 && rolls.Num("normalPrefixRareSuffix") == 60 &&
+                rolls.Num("rarePrefixNormalSuffix") == 60 && rolls.Num("rareBothPrefixSuffix") == 180,
+                "Apply the pair multiplier once and the rare multiplier once per rare affix");
+        Require(rolls.Num("brokenOnly") == 0 && rolls.Num("noPrefixNoSuffix") == 0,
+                "Plain outcomes should still be removable");
+
+        var necklace = Add("necklace", "LootItemTable_DynWeight");
+        necklace.SetNums("normalPrefixRareSuffix", new[] { 475.0 }, FieldType.Int);
+        necklace.SetNums("rarePrefixNormalSuffix", new[] { 475.0 }, FieldType.Int);
+        necklace.SetNums("rareBothPrefixSuffix", new[] { 50.0 }, FieldType.Int);
+        necklace.SetNums("bothPrefixSuffix", new[] { 0.0 }, FieldType.Int);
+        var pairs = Transforms.BuildRecords(db, settings, _ => { }).Records["necklace"];
+        Require(pairs.Num("normalPrefixRareSuffix") == 4_750_000 && pairs.Num("rarePrefixNormalSuffix") == 4_750_000 &&
+                pairs.Num("rareBothPrefixSuffix") == 50_000_000 && pairs.Num("bothPrefixSuffix") == 0,
+                "Double rares should gain an extra factor of 100 over mixed pairs at maximum settings");
 
         // The same entry rolls an Epic before level 50 and a Legendary from level 50 onward.
         var levels = Add("levels", "LevelTable");
@@ -254,6 +286,12 @@ static class MultiplierTests
         var temp = Directory.CreateTempSubdirectory();
         try
         {
+            var affixPath = Path.Combine(temp.FullName, "affixes.arz");
+            Arz.Write(affixPath, new[] { result });
+            var savedAffixes = new Db();
+            Arz.Read(affixPath, null, savedAffixes);
+            CheckLargeWeights(savedAffixes.Get("full"));
+
             var path = Path.Combine(temp.FullName, GameData.Databases[0]);
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             Arz.Write(path, rewards);

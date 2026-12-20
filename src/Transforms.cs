@@ -952,32 +952,26 @@ namespace EasierProgression
             c.Stat("chest/breakable/totem/shrine loot tables reweighted", chests);
         }
 
-        static readonly string[] AffixWeightsRare = { "rarePrefixOnly", "rareSuffixOnly", "normalPrefixRareSuffix",
-                                                      "rarePrefixNormalSuffix", "rareBothPrefixSuffix" };
-        static readonly string[] AffixWeightsDouble = { "bothPrefixSuffix", "normalPrefixRareSuffix",
-                                                        "rarePrefixNormalSuffix", "rareBothPrefixSuffix" };
-        static readonly string[] AffixWeightsPlain = { "brokenOnly", "noPrefixNoSuffix" };
-
         static void ApplyAffixQuality(Ctx c)
         {
             var s = c.S;
             if (Near1(s.RareAffixMultiplier) && Near1(s.DoubleAffixMultiplier) && Near1(s.PlainItemMultiplier)) return;
 
-            // Same factor table for every record.
-            var order = new List<string>();
-            var factors = new Dictionary<string, double>(StringComparer.Ordinal);
-            void Mul(string k, double m)
+            // Each rare affix gets its own factor. Any prefix + suffix pair gets one pair factor.
+            double rare = s.RareAffixMultiplier, pair = s.DoubleAffixMultiplier;
+            var factors = new Dictionary<string, double>(StringComparer.Ordinal)
             {
-                if (!factors.ContainsKey(k)) { order.Add(k); factors[k] = 1.0; }
-                factors[k] *= m;
-            }
-            foreach (var k in AffixWeightsRare) Mul(k, s.RareAffixMultiplier);
-            foreach (var k in AffixWeightsDouble) Mul(k, s.DoubleAffixMultiplier);
-            foreach (var k in AffixWeightsPlain)
-            {
-                if (!factors.ContainsKey(k)) order.Add(k);
-                factors[k] = s.PlainItemMultiplier;
-            }
+                ["brokenOnly"] = s.PlainItemMultiplier,
+                ["noPrefixNoSuffix"] = s.PlainItemMultiplier,
+                ["prefixOnly"] = 1,
+                ["suffixOnly"] = 1,
+                ["rarePrefixOnly"] = rare,
+                ["rareSuffixOnly"] = rare,
+                ["bothPrefixSuffix"] = pair,
+                ["normalPrefixRareSuffix"] = rare * pair,
+                ["rarePrefixNormalSuffix"] = rare * pair,
+                ["rareBothPrefixSuffix"] = rare * rare * pair
+            };
 
             int n = 0;
             foreach (var kv in c.Db)
@@ -986,25 +980,27 @@ namespace EasierProgression
                 if (rec.Str("Class") != "LootItemTable_DynWeight") continue;
                 // Only weights that are non-zero matter; a table whose only outcome is a single
                 // category is unaffected by scaling, so skip it to keep the mod small.
-                var active = order.Where(k => rec.Num(k, 0) > 0).ToList();
+                var active = factors.Keys.Where(k => rec.Num(k) > 0).ToList();
                 if (active.Count < 2) continue;
-                var nv = new List<KeyValuePair<string, double>>();
+                double total = active.Sum(k => rec.Num(k) * factors[k]);
+                if (total <= 0) continue; // Keep plain-only tables valid when plain rolls are disabled.
+                if (double.IsInfinity(total) || double.IsNaN(total))
+                    throw new OverflowException($"Affix weights are out of range for {kv.Key}.");
+
+                // Keep the sum within signed 32-bit range by rescaling all outcomes together.
+                double divisor = Math.Max(1, Math.Ceiling(total / 1e9));
+                Record copy = null;
                 foreach (var k in active)
                 {
+                    double factor = factors[k] / divisor;
+                    if (factor == 1) continue;
                     var f = rec[k];
-                    double v = f.Nums[0] * factors[k];
-                    if (f.Type == FieldType.Int)
-                    {
-                        v = Math.Round(v);
-                        if (v == 0 && factors[k] > 0) v = 1;
-                    }
-                    nv.Add(new KeyValuePair<string, double>(k, v));
+                    var values = ScaledValues(f, factor);
+                    if (values.SequenceEqual(f.Nums)) continue;
+                    if (copy == null) copy = c.Changed(kv.Key);
+                    copy.SetNums(k, values, f.Type);
                 }
-                // Never let every outcome reach zero (e.g. plain multiplier 0 on a plain-only table).
-                if (nv.All(x => x.Value <= 0)) continue;
-                var copy = c.Changed(kv.Key);
-                foreach (var x in nv) copy.SetNums(x.Key, new[] { x.Value }, FieldType.Float);
-                n++;
+                if (copy != null) n++;
             }
             c.Stat("affix weight tables", n);
         }

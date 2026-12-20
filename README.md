@@ -13,7 +13,7 @@ A settings UI that builds a personal Grim Dawn mod (`mods/EasierProgression`) wi
 | **Drop rate** | Multiplies each monster loot slot's drop chance (`chanceToEquip*`, capped at 100%). A slot still drops at most one item per kill. Guaranteed and cosmetic-only slots stay unchanged. For chests (including Shattered Realm rewards), breakables, Monster Totems and Devotion Shrines, the builder multiplies the roll count and repeats each roll's loot weights (`loot1Chance`, `loot2Chance`, etc.). Rolls can yield gear, materials or other rewards. Devotion points stay unchanged. |
 | **Gold amount** | Wraps the gold formulas in the 18 shared gold-generator records with `(...)*x` and scales their min/max clamps to match. |
 | **Free inventory bags** | Kerrick, the Devil's Crossing merchant, has 5 Inventory Bags for 0 gold from the start, restocked whenever his stock rerolls: his unused Potion stock category (`merchanttbl_a01`) is pointed at the bag with a count of 5. The Devil's Crossing faction vendor also always stocks them once you're Friendly (`marketStaticItems` on `devilscrossing_friendly_01`). |
-| **Rare affixes / prefix+suffix / plain items** | Scales the affix-combination weights in `LootItemTable_DynWeight` tables. |
+| **Rare affixes / prefix+suffix / plain items** | The rare multiplier applies once per rare affix, twice for double rares. Prefix + Suffix applies once to any pair. Plain items have a separate weight. |
 | **Stat rolls (min/max %)** | Moves each affix's roll range inside its vanilla range (see below). |
 
 ## Use

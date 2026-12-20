@@ -36,7 +36,7 @@ namespace EasierProgression
         public double GoldMultiplier { get; set; } = 2.0;          // gold per pile x
 
         // --- Drop quality: affixes on random-affix items
-        public double RareAffixMultiplier { get; set; } = 2.0;     // weight of rolls containing a rare (green) affix x
+        public double RareAffixMultiplier { get; set; } = 2.0;     // weight multiplier per rare (green) affix
         public double DoubleAffixMultiplier { get; set; } = 1.5;   // extra x for prefix+suffix rolls
         public double PlainItemMultiplier { get; set; } = 0.5;     // broken / no-affix rolls x
 
